@@ -15,7 +15,7 @@ public class OrderServiceTests
 
     private static Order NewOrder()
     {
-        return new Order(NewCustomer(), 1000.0);
+        return new Order(1, NewCustomer(), 1000.0);
     }
 
     private static string[] NewCouriers()

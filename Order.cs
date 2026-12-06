@@ -4,33 +4,42 @@ namespace OrderLab;
 ///  сумма заказа строго больше нуля всегда (в момент создания и после скидки)
 ///  статус меняется только по цепочке new -> paid -> issued, откат назад невозможен
 ///  отменить можно только заказ в статусе new 
-///  номер заказа задаётся один раз при создании и не может быть изменён
+///  номер заказа положителен и задаётся один раз при создании (его выдаёт генератор номеров)
+///  общая скидка по правилам не превышает MaxDiscountPercent
+///  позиции заказа создаются только внутри заказа и наружу не отдаются
+///  заказ без позиций, без заказчика и без адреса, созданный полным конструктором, не существует
 /// 
 public class Order
 {
-    //  счётчик заказов
-    private static int orderCounter = 0;
-
     //  максимально допустимый процент скидки
     public const double MaxDiscountPercent = 30.0;
+
+    //  максимальная длина комментария
+    public const int MaxCommentLength = 200;
 
     // минимальная сумма, используемая упрощённым конструктором по умолчанию
     private const double DefaultSum = 1.0;
 
     // все данные заказа закрыты: снаружи их можно только прочитать через геттеры
     private int number;
-    private Customer customer;
+    private Customer customer;          // АССОЦИАЦИЯ: заказчик живёт независимо от заказа
     private double sum;
     private OrderStatus status;
     private DateTime createdAt;
+    private string address;             // адрес доставки этого заказа
+    private string? promoCode;          // необязательный промокод
+    private string? comment;            // необязательный комментарий
 
+    // КОМПОЗИЦИЯ: позиции создаются внутри заказа и не отдаются наружу
     private List<OrderLine> lines = new List<OrderLine>();
 
+    // АССОЦИАЦИЯ: доставка приходит извне и живёт независимо от заказа
     private Delivery? delivery;
 
+    // АГРЕГАЦИЯ: правила скидок приходят извне, переживут заказ, заказ не знает их типов
     private List<DiscountRule> rules = new List<DiscountRule>();
 
-
+    // геттеры: только чтение, сеттеров нет вообще
     public int Number
     {
         get { return number; }
@@ -51,43 +60,160 @@ public class Order
         get { return status; }
     }
 
+    public DateTime CreatedAt
+    {
+        get { return createdAt; }
+    }
+
+    public string Address
+    {
+        get { return address; }
+    }
+
+    public string? PromoCode
+    {
+        get { return promoCode; }
+    }
+
+    public string? Comment
+    {
+        get { return comment; }
+    }
+
+    // Delivery неизменяема, поэтому отдать ссылку безопасно
     public Delivery? Delivery
     {
         get { return delivery; }
     }
 
-    public Order(Customer customer, double sum)
+
+    // Номер заказа теперь приходит ИЗВНЕ (от генератора номеров), а не берётся из статического счётчика.
+    public Order(int number, Customer customer, double sum)
     {
+        if (number <= 0)
+            throw new ArgumentException("Номер заказа должен быть положительным");
         if (customer is null)
             throw new ArgumentNullException(nameof(customer), "Заказчик должен быть указан");
         if (sum <= 0)
             throw new ArgumentException("Сумма заказа должна быть строго больше нуля");
 
-        orderCounter++;
-        this.number = orderCounter;
+        this.number = number;
         this.customer = customer;
         this.sum = sum;
         this.status = OrderStatus.New;
         this.createdAt = DateTime.Now;
+        this.address = customer.DeliveryAddress;
+        this.promoCode = null;
+        this.comment = null;
     }
 
 
-    public Order(Customer customer) : this(customer, DefaultSum)
+    public Order(int number, Customer customer) : this(number, customer, DefaultSum)
     {
     }
 
-    // заказ с первой позицией позиция создаётся  до увеличения счётчика заказов
-    // она вычисляется в аргументе, поэтому при ошибке в позиции номер заказа не тратится.
-    public Order(Customer customer, string item, int count, double price)
-        : this(customer, new OrderLine(item, count, price))
+    // Заказ с первой позицией. Позиция создаётся в аргументе, поэтому при ошибке в позиции заказ не создаётся.
+    public Order(int number, Customer customer, string item, int count, double price)
+        : this(number, customer, new OrderLine(item, count, price))
     {
     }
 
-    private Order(Customer customer, OrderLine firstLine) : this(customer, firstLine.GetTotal())
+    private Order(int number, Customer customer, OrderLine firstLine) : this(number, customer, firstLine.GetTotal())
     {
         lines.Add(firstLine);
     }
 
+    // ПОЛНЫЙ конструктор: вызывается строителем (OrderBuilder). Семь параметров, поэтому вызывать его
+    // напрямую неудобно: для этого и нужен строитель. Все инварианты проверяются здесь.
+    public Order(int number, DateTime createdAt, Customer customer, string address,
+                 string? promoCode, string? comment, LineSpec[] lineSpecs)
+    {
+        if (number <= 0)
+            throw new ArgumentException("Номер заказа должен быть положительным");
+        if (customer is null)
+            throw new ArgumentNullException(nameof(customer), "Заказчик должен быть указан");
+        if (string.IsNullOrWhiteSpace(address))
+            throw new ArgumentException("Адрес заказа не может быть пустым");
+        if (lineSpecs is null || lineSpecs.Length == 0)
+            throw new ArgumentException("Заказ без позиций не создаётся");
+        if (promoCode is not null && !IsValidPromoCode(promoCode))
+            throw new ArgumentException("Промокод должен состоять из 3-20 латинских букв и цифр");
+        if (comment is not null && comment.Length > MaxCommentLength)
+            throw new ArgumentException($"Комментарий не может быть длиннее {MaxCommentLength} символов");
+
+        double total = 0;
+        foreach (LineSpec spec in lineSpecs)
+        {
+            OrderLine line = new OrderLine(spec.Item, spec.Count, spec.Price);
+            lines.Add(line);
+            total += line.GetTotal();
+        }
+
+        this.number = number;
+        this.createdAt = createdAt;
+        this.customer = customer;
+        this.address = address;
+        this.promoCode = promoCode;
+        this.comment = comment;
+        this.status = OrderStatus.New;
+        this.sum = total;
+    }
+
+    // КОПИРУЮЩИЙ конструктор для прототипа: берёт образец и меняет только номер, дату и адрес.
+    private Order(Order sample, int number, DateTime createdAt, string address)
+    {
+        if (number <= 0)
+            throw new ArgumentException("Номер заказа должен быть положительным");
+        if (string.IsNullOrWhiteSpace(address))
+            throw new ArgumentException("Адрес заказа не может быть пустым");
+
+        this.number = number;
+        this.createdAt = createdAt;
+        this.address = address;
+
+        // эти поля неизменяемые (объекты Customer и Delivery, строки): копию можно делать ПОВЕРХНОСТНО
+        this.customer = sample.customer;
+        this.delivery = sample.delivery;
+        this.promoCode = sample.promoCode;
+        this.comment = sample.comment;
+
+        // эти списки изменяемые: копируем сам СПИСОК, иначе копия и образец делили бы его.
+        // Элементы (OrderLine, правила скидок) неизменяемы, поэтому сами элементы не клонируем.
+        this.lines = new List<OrderLine>(sample.lines);
+        this.rules = new List<DiscountRule>(sample.rules);
+
+        // состояние заказа не копируется: копия всегда новая, сумма считается заново по позициям
+        this.status = OrderStatus.New;
+        double total = 0;
+        foreach (OrderLine line in this.lines)
+            total += line.GetTotal();
+        this.sum = total;
+    }
+
+    // Допустимый промокод: от 3 до 20 символов, только латинские буквы и цифры.
+    public static bool IsValidPromoCode(string code)
+    {
+        if (code is null || code.Length < 3 || code.Length > 20)
+            return false;
+
+        foreach (char c in code)
+        {
+            bool isLetter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+            bool isDigit = c >= '0' && c <= '9';
+            if (!isLetter && !isDigit)
+                return false;
+        }
+        return true;
+    }
+
+    // ПРОТОТИП: новый заказ копированием этого образца. Меняются только номер, дата и адрес.
+    public Order CreateRepeat(int number, DateTime createdAt, string address)
+    {
+        if (lines.Count == 0)
+            throw new InvalidOperationException("Образец без позиций нельзя повторить");
+
+        return new Order(this, number, createdAt, address);
+    }
 
     public void Pay()
     {
@@ -114,7 +240,7 @@ public class Order
         status = OrderStatus.Cancelled;
     }
 
-    // позицию создаём сами это и есть композиции
+    // Добавить позицию. Позицию создаём сами: это и есть композиция.
     public void AddLine(string item, int count, double price)
     {
         if (status != OrderStatus.New)
@@ -124,11 +250,9 @@ public class Order
         OrderLine line = new OrderLine(item, count, price);
         lines.Add(line);
         sum += line.GetTotal();
-
-
     }
 
-    // наружу уходят только строки (копии текста), а не сами позиции и не список
+    // Наружу уходят только строки (копии текста), а не сами позиции и не список.
     public string[] GetLinesInfo()
     {
         string[] result = new string[lines.Count];
@@ -137,7 +261,7 @@ public class Order
         return result;
     }
 
-    // общее количество товаров во всех позициях
+    // Общее количество товаров во всех позициях.
     public int GetItemsCount()
     {
         int total = 0;
@@ -145,6 +269,8 @@ public class Order
             total += line.Count;
         return total;
     }
+
+    // Назначить доставку. Объект приходит извне.
     public void AssignDelivery(Delivery delivery)
     {
         if (delivery is null)
@@ -155,7 +281,8 @@ public class Order
 
         this.delivery = delivery;
     }
-    //  правило скидки правило приходит извне его тип заказу неизвестен
+
+    // Добавить правило скидки. Правило приходит извне, его тип заказу неизвестен.
     public void AddDiscountRule(DiscountRule rule)
     {
         if (rule is null)
@@ -167,8 +294,8 @@ public class Order
         rules.Add(rule);
     }
 
-    // применить все правила одним циклом не проверяя их типы
-    // общая скидка ограничена MaxDiscountPercent поэтому инвариант из ЛР1 защищён
+    // Применить ВСЕ правила одним циклом, не проверяя их типы.
+    // Общая скидка ограничена MaxDiscountPercent: инвариант ЛР1 защищён.
     public void ApplyDiscountRules()
     {
         if (status != OrderStatus.New)
@@ -237,11 +364,6 @@ public class Order
                 "После применения скидки сумма заказа стала бы некорректной (<= 0)");
 
         sum = newSum;
-    }
-
-    public static int GetOrdersCreatedCount()
-    {
-        return orderCounter;
     }
 
     public override string ToString()

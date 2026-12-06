@@ -12,7 +12,7 @@ public class OrderLinesTests
 
     private static Order OrderWithThreeLines()
     {
-        Order order = new Order(NewCustomer(), "Ноутбук", 1, 60000.0);
+        Order order = new Order(1, NewCustomer(), "Ноутбук", 1, 60000.0);
         order.AddLine("Мышь", 2, 1500.0);
         order.AddLine("Коврик", 3, 500.0);
         return order;
@@ -38,7 +38,7 @@ public class OrderLinesTests
     [Fact]
     public void позиция_в_одну_штуку_допустима()
     {
-        Order order = new Order(NewCustomer(), "Ноутбук", 1, 100.0);
+        Order order = new Order(1, NewCustomer(), "Ноутбук", 1, 100.0);
 
         Assert.Equal(1, order.GetItemsCount());
     }
@@ -49,7 +49,7 @@ public class OrderLinesTests
     [InlineData(-100)]
     public void позиция_с_нулевым_или_отрицательным_количеством_отклоняется(int count)
     {
-        Order order = new Order(NewCustomer(), "Ноутбук", 1, 100.0);
+        Order order = new Order(1, NewCustomer(), "Ноутбук", 1, 100.0);
 
         Assert.Throws<ArgumentException>(() => order.AddLine("Мышь", count, 10.0));
     }
@@ -59,7 +59,7 @@ public class OrderLinesTests
     [InlineData(-1.0)]
     public void позиция_с_нулевой_или_отрицательной_ценой_отклоняется(double price)
     {
-        Order order = new Order(NewCustomer(), "Ноутбук", 1, 100.0);
+        Order order = new Order(1, NewCustomer(), "Ноутбук", 1, 100.0);
 
         Assert.Throws<ArgumentException>(() => order.AddLine("Мышь", 1, price));
     }
@@ -67,7 +67,7 @@ public class OrderLinesTests
     [Fact]
     public void позиция_с_пустым_названием_отклоняется()
     {
-        Order order = new Order(NewCustomer(), "Ноутбук", 1, 100.0);
+        Order order = new Order(1, NewCustomer(), "Ноутбук", 1, 100.0);
 
         Assert.Throws<ArgumentException>(() => order.AddLine("   ", 1, 10.0));
     }
@@ -91,6 +91,4 @@ public class OrderLinesTests
 
         Assert.NotEqual("подмена", order.GetLinesInfo()[0]);
     }
-
-
 }

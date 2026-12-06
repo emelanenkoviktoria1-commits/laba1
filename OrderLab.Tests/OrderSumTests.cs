@@ -13,7 +13,7 @@ public class OrderSumTests
     [Fact]
     public void заказ_с_положительной_суммой_создаётся()
     {
-        Order order = new Order(NewCustomer(), 5000.0);
+        Order order = new Order(1, NewCustomer(), 5000.0);
 
         Assert.Equal(5000.0, order.Sum);
     }
@@ -22,7 +22,7 @@ public class OrderSumTests
     [Fact]
     public void заказ_на_одну_копейку_создаётся()
     {
-        Order order = new Order(NewCustomer(), 0.01);
+        Order order = new Order(1, NewCustomer(), 0.01);
 
         Assert.Equal(0.01, order.Sum);
     }
@@ -35,13 +35,13 @@ public class OrderSumTests
     [InlineData(-1000.0)]
     public void заказ_с_нулевой_или_отрицательной_суммой_отклоняется(double sum)
     {
-        Assert.Throws<ArgumentException>(() => new Order(NewCustomer(), sum));
+        Assert.Throws<ArgumentException>(() => new Order(1, NewCustomer(), sum));
     }
 
     [Fact]
     public void новый_заказ_получает_статус_новый()
     {
-        Order order = new Order(NewCustomer(), 100.0);
+        Order order = new Order(1, NewCustomer(), 100.0);
 
         Assert.Equal(OrderStatus.New, order.Status);
     }
@@ -49,13 +49,13 @@ public class OrderSumTests
     [Fact]
     public void заказ_без_заказчика_отклоняется()
     {
-        Assert.Throws<ArgumentNullException>(() => new Order(null!, 100.0));
+        Assert.Throws<ArgumentNullException>(() => new Order(1, null!, 100.0));
     }
 
     [Fact]
     public void упрощённый_конструктор_создаёт_заказ_на_минимальную_сумму_один_рубль()
     {
-        Order order = new Order(NewCustomer());
+        Order order = new Order(1, NewCustomer());
 
         Assert.Equal(1.0, order.Sum);
     }

@@ -9,7 +9,7 @@ public class OrderDiscountTests
     private static Order OrderOf1000()
     {
         Customer customer = new Customer("Иванов Пётр", "+7-900-111-22-33", "г. Москва, ул. Ленина, 1");
-        return new Order(customer, 1000.0);
+        return new Order(1, customer, 1000.0);
     }
 
     [Fact]
@@ -84,16 +84,5 @@ public class OrderDiscountTests
         Record.Exception(() => order.ApplyDiscount(50));
 
         Assert.Equal(1000.0, order.Sum);
-    }
-
-    [Fact]
-    public void скидка_10_процентов_на_1000_даёт_901()
-    {
-        Customer customer = new Customer("Иванов Пётр", "+7-900-111-22-33", "г. Москва, ул. Ленина, 1");
-        Order order = new Order(customer, 1000.0);
-
-        order.ApplyDiscount(10);
-
-        Assert.Equal(901.0, order.Sum);
     }
 }

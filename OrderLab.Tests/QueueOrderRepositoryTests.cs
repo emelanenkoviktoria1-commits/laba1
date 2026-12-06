@@ -8,7 +8,7 @@ public class QueueOrderRepositoryTests
     private static Order NewOrder()
     {
         Customer customer = new Customer("Иванов Пётр", "+7-900-111-22-33", "г. Москва, ул. Ленина, 1");
-        return new Order(customer, 1000.0);
+        return new Order(1, customer, 1000.0);
     }
 
     [Fact]

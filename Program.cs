@@ -7,141 +7,137 @@ public static class Program
         Console.OutputEncoding = System.Text.Encoding.UTF8;
 
 
-        var customer1 = new Customer("Иванов Пётр", "+7-900-111-22-33", "г. Москва, ул. Ленина, 1");
-        var customer2 = new Customer("Сидорова Анна", "+7-900-444-55-66", "г. Казань, ул. Баумана, 5");
+        OrderNumberGenerator numbers = new SequentialOrderNumberGenerator();
+        TimeSource time = new SystemTimeSource();
+        DeliveryFactory deliveries = new RegistryDeliveryFactory();
+        OrderBuilder builder = new OrderBuilder(numbers, time, deliveries);
+        RoutePool routePool = new RoutePool(16);
 
-        // разнородные доставки лежат в массиве базового типа
-        Delivery[] deliveries =
-        {
-            new CourierDelivery(250, 600),
-            new PickupDelivery("Пункт выдачи, ул. Тверская, 7"),
-            new PostDelivery(120, 1500),
-            
-        };
+        Customer customer = new Customer("Иванов Пётр", "+7-900-111-22-33", "г. Москва, ул. Ленина, 1");
 
-        // разные правила скидок лежат в массиве типа интерфейса
-        DiscountRule[] discountRules =
-        {
-            new NoDiscount(),
-            new PercentDiscount(10),
-            new VolumeDiscount(5, 15)
-        };
 
-        DiscountRule hugeDiscount = new PercentDiscount(50);
 
-        // задание 4: доставка из независимых признаков
-        ComposedDelivery[] composedDeliveries =
-        {
-            new ComposedDelivery(new CourierMethod(), new StandardSpeed(), TimeWindow.Day()),
-            new ComposedDelivery(new CourierMethod(), new ExpressSpeed(), TimeWindow.Night()),
-            new ComposedDelivery(new PostMethod(), new StandardSpeed(), TimeWindow.Day())
-        };
+        Console.WriteLine("=== Задание 1. Номера заказов выдаёт генератор, переданный через конструктор ===");
 
-       
-  
+        Order first = builder
+            .WithCustomer(customer)
+            .AddLine("Клавиатура", 2, 1500.0)
+            .WithAddress("г. Москва, ул. Ленина, 1")
+            .WithDelivery("courier", new DeliveryOptions(250.0, 600.0, ""))
+            .Build();
 
-        Console.WriteLine("=== Задание 1. Композиция и ассоциация ===");
+        Order second = builder
+            .WithCustomer(customer)
+            .AddLine("Монитор", 1, 20000.0)
+            .WithAddress("г. Москва, ул. Ленина, 1")
+            .WithDelivery("post", new DeliveryOptions(120.0, 1500.0, ""))
+            .Build();
 
-        var order = new Order(customer1, "Ноутбук", 1, 60000);
-        order.AddLine("Мышь", 2, 1500);      // позиции создаёт сам заказ
-        order.AddLine("Коврик", 3, 500);
+        Console.WriteLine($"Первый заказ получил номер {first.Number}, второй {second.Number}");
 
-        Console.WriteLine(order);
-        foreach (string line in order.GetLinesInfo())
-            Console.WriteLine("  " + line);
-        Console.WriteLine($"Всего товаров: {order.GetItemsCount()}");
-        Console.WriteLine($"Заказчик (ассоциация, живёт независимо): {order.Customer}");
-
+        // Задание 2. Фабрика доставки с реестром
 
         Console.WriteLine();
-        Console.WriteLine("=== Задание 2. Иерархия доставок ===");
+        Console.WriteLine("=== Задание 2. Фабрика доставки ===");
 
-        // один цикл, без проверок типа: каждый объект считает срок по-своему
-        foreach (Delivery d in deliveries)
-            Console.WriteLine(d);
+        string[] methods = { "courier", "pickup", "post" };
+        DeliveryOptions options = new DeliveryOptions(250.0, 600.0, "Пункт выдачи, ул. Тверская, 7");
 
-        order.AssignDelivery(deliveries[0]);
-        Console.WriteLine($"Итого к оплате с доставкой: {order.CalculateTotal():F2} руб.");
-
-        Console.WriteLine();
-        Console.WriteLine("=== Задание 3. Правила скидок ===");
-
-        // один цикл по разным правилам, без проверок типа
-        foreach (DiscountRule rule in discountRules)
+        // клиентский код запрашивает объект у фабрики и работает с абстрактным типом Delivery
+        foreach (string method in methods)
         {
-            double discount = rule.CalculateDiscount(order.Sum, order.GetItemsCount());
-            Console.WriteLine($"  {rule}: {discount:F2} руб.");
+            Delivery delivery = deliveries.Create(method, options);
+            Console.WriteLine($"{method}: {delivery}");
         }
 
-        // заказ получает все правила и применяет их, не зная, какие они
-        foreach (DiscountRule rule in discountRules)
-            order.AddDiscountRule(rule);
-
-        order.ApplyDiscountRules();
-        Console.WriteLine($"После применения всех правил: {order}");
-        Console.WriteLine($"Итого к оплате с доставкой: {order.CalculateTotal():F2} руб.");
-
-      
-        Console.WriteLine();
-        Console.WriteLine("=== Задание 4. Доставка из способа, скорости и окна ===");
-
-        foreach (ComposedDelivery d in composedDeliveries)
-            Console.WriteLine(d);
-
-        Console.WriteLine("Иерархия при 2 признаках (способ x скорость): 3 x 2 = 6 классов, композиция: 3 + 2 = 5 объектов");
-        Console.WriteLine("Иерархия при 3 признаках (способ x скорость x окно): 3 x 2 x 2 = 12 классов, композиция: 3 + 2 + 2 = 7 объектов");
-
-      
-
-        Console.WriteLine();
-        Console.WriteLine("=== Инварианты ЛР1 после добавления связей ===");
-
-        // Общая скидка ограничена MaxDiscountPercent
-        var order2 = new Order(customer2, "Телефон", 2, 20000);
-        order2.AddDiscountRule(hugeDiscount);
-        Console.WriteLine($"До скидки в 50%: {order2.Sum:F2} руб.");
-        order2.ApplyDiscountRules();
-        Console.WriteLine($"После (скидка урезана до {Order.MaxDiscountPercent}%): {order2.Sum:F2} руб.");
-
-        // Попытка 1: позиция с нулевым количеством. Номер заказа не должен тратиться.
-        Console.WriteLine("Попытка: создать заказ с позицией на 0 штук");
-        int createdBefore = Order.GetOrdersCreatedCount();
+        Console.WriteLine("Попытка: запросить неизвестный способ доставки");
         try
         {
-            var bad = new Order(customer1, "Чехол", 0, 500);
-            Console.WriteLine("  Ошибка теста: недопустимый заказ был создан!");
+            deliveries.Create("drone", options);
+            Console.WriteLine("  Ошибка: неизвестный способ был создан!");
         }
         catch (ArgumentException ex)
         {
             Console.WriteLine($"  Отбито: {ex.Message}");
         }
-        Console.WriteLine($"  Создано заказов до: {createdBefore}, после: {Order.GetOrdersCreatedCount()}");
+       
+        // Задание 3. Строитель заказа
 
-        // Попытка 2: добавить позицию в оплаченный заказ
-        order2.Pay();
-        Console.WriteLine("Попытка: добавить позицию в оплаченный заказ");
+        Console.WriteLine();
+        Console.WriteLine("=== Задание 3. Строитель ===");
+
+        Order built = builder
+            .WithCustomer(customer)
+            .AddLine("Клавиатура", 2, 1500.0)
+            .AddLine("Мышь", 1, 800.0)
+            .WithAddress("г. Казань, ул. Баумана, 5")
+            .WithDelivery("pickup", new DeliveryOptions(0.0, 0.0, "Пункт выдачи, ул. Тверская, 7"))
+            .WithPromoCode("NEWYEAR")
+            .WithComment("Позвонить за час до доставки")
+            .Build();
+        Console.WriteLine(built);
+        Console.WriteLine($"Адрес: {built.Address}, промокод: {built.PromoCode}, комментарий: {built.Comment}");
+
+        Console.WriteLine("Попытка: собрать заказ без позиций");
         try
         {
-            order2.AddLine("Чехол", 1, 500);
-            Console.WriteLine("  Ошибка теста: состав оплаченного заказа изменился!");
+            builder
+                .WithCustomer(customer)
+                .WithAddress("г. Москва, ул. Ленина, 1")
+                .WithDelivery("courier", new DeliveryOptions(250.0, 600.0, ""))
+                .Build();
+            Console.WriteLine("  Ошибка: заказ без позиций был создан!");
         }
         catch (InvalidOperationException ex)
         {
             Console.WriteLine($"  Отбито: {ex.Message}");
         }
-        Console.WriteLine($"  Состояние не изменилось: {order2}");
 
-        // Попытка 3: отменить оплаченный заказ
-        Console.WriteLine("Попытка: отменить оплаченный заказ");
-        try
+        // Задание 4. Прототип: повторный заказ
+
+        Console.WriteLine();
+        Console.WriteLine("=== Задание 4. Прототип: повторный заказ ===");
+
+        // образец копируется, меняются только номер, дата и адрес
+        Order repeat = built.CreateRepeat(numbers.Next(), time.Now(), "г. Самара, ул. Мира, 10");
+        Console.WriteLine($"Образец: {built}, адрес {built.Address}");
+        Console.WriteLine($"Копия:   {repeat}, адрес {repeat.Address}");
+
+        repeat.AddLine("Коврик", 1, 300.0);
+        Console.WriteLine($"После добавления позиции в копию: сумма копии {repeat.Sum:F2}, сумма образца {built.Sum:F2}");
+
+        // Задание 5. Пул маршрутных листов и измерения
+
+        Console.WriteLine();
+        Console.WriteLine("=== Задание 5. Пул объектов: время построения 1000 маршрутов ===");
+
+        const int routes = 1000;
+        const int stopsPerRoute = 10;
+        const int runs = 5;
+
+        
+        double warm;
+        RouteBenchmark.MeasureWithoutPool(routes, stopsPerRoute, out warm);
+        RouteBenchmark.MeasureWithPool(routePool, routes, stopsPerRoute, out warm);
+
+        double withoutTotalMs = 0;
+        double withTotalMs = 0;
+
+        for (int run = 1; run <= runs; run++)
         {
-            order2.Cancel();
-            Console.WriteLine("  Ошибка теста: оплаченный заказ отменён!");
+            double checksumWithout;
+            double checksumWith;
+            TimeSpan timeWithoutPool = RouteBenchmark.MeasureWithoutPool(routes, stopsPerRoute, out checksumWithout);
+            TimeSpan timeWithPool = RouteBenchmark.MeasureWithPool(routePool, routes, stopsPerRoute, out checksumWith);
+
+            withoutTotalMs += timeWithoutPool.TotalMilliseconds;
+            withTotalMs += timeWithPool.TotalMilliseconds;
+            Console.WriteLine($"Запуск {run}: без пула {timeWithoutPool.TotalMilliseconds:F2} мс, с пулом {timeWithPool.TotalMilliseconds:F2} мс");
         }
-        catch (InvalidOperationException ex)
-        {
-            Console.WriteLine($"  Отбито: {ex.Message}");
-        }
-        Console.WriteLine($"  Состояние не изменилось: {order2}");
+
+        double withoutAvg = withoutTotalMs / runs;
+        double withAvg = withTotalMs / runs;
+        Console.WriteLine($"Среднее: без пула {withoutAvg:F2} мс, с пулом {withAvg:F2} мс, разница {withoutAvg - withAvg:F2} мс");
+       
     }
 }
