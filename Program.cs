@@ -6,138 +6,184 @@ public static class Program
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
 
+        // ================================================================
+        // ТОЧКА СБОРКИ: здесь создаются конкретные классы и задаётся ПОРЯДОК НАЛОЖЕНИЯ декораторов.
+        // Сами декораторы друг о друге не знают: каждый знает только интерфейс.
+        // ================================================================
 
-        OrderNumberGenerator numbers = new SequentialOrderNumberGenerator();
         TimeSource time = new SystemTimeSource();
-        DeliveryFactory deliveries = new RegistryDeliveryFactory();
-        OrderBuilder builder = new OrderBuilder(numbers, time, deliveries);
-        RoutePool routePool = new RoutePool(16);
-
+        OperationLog log = new ConsoleOperationLog();
+        OrderNumberGenerator numbers = new SequentialOrderNumberGenerator();
         Customer customer = new Customer("Иванов Пётр", "+7-900-111-22-33", "г. Москва, ул. Ленина, 1");
+        ShippingAddress address = new ShippingAddress("Москва", "Ленина", "1");
 
+        // задание 1: чужая служба доставки за адаптером
+        ExternalDeliveryService externalService = new ExternalDeliveryService();
+        DeliveryProvider provider = new ExternalDeliveryAdapter(externalService);
 
+        // задание 2: цепочка декораторов (журнал снаружи, кеш в середине, повтор внутри)
+        OrderQueue queue = new OrderQueue();
+        OrderRepository storage = new QueueOrderRepository(queue);
+        OrderRepository repository = new LoggingOrderRepository(
+            new CachingOrderRepository(new RetryingOrderRepository(storage, 3), time, TimeSpan.FromMinutes(5), 100),
+            log);
 
-        Console.WriteLine("=== Задание 1. Номера заказов выдаёт генератор, переданный через конструктор ===");
+        // задание 2 (для сравнения): те же декораторы в другом порядке: кеш снаружи, журнал внутри
+        OrderRepository reversed = new CachingOrderRepository(
+            new LoggingOrderRepository(storage, log), time, TimeSpan.FromMinutes(5), 100);
 
-        Order first = builder
-            .WithCustomer(customer)
-            .AddLine("Клавиатура", 2, 1500.0)
-            .WithAddress("г. Москва, ул. Ленина, 1")
-            .WithDelivery("courier", new DeliveryOptions(250.0, 600.0, ""))
-            .Build();
+        // задание 5 (измерение): чужая служба без кеша и с кешем, у каждой свой счётчик обращений
+        ExternalDeliveryService plainService = new ExternalDeliveryService();
+        DeliveryProvider direct = new ExternalDeliveryAdapter(plainService);
+        ExternalDeliveryService countedService = new ExternalDeliveryService();
+        DeliveryProvider withCache = new CachingDeliveryProvider(
+            new ExternalDeliveryAdapter(countedService), time, TimeSpan.FromMinutes(10), 100);
 
-        Order second = builder
-            .WithCustomer(customer)
-            .AddLine("Монитор", 1, 20000.0)
-            .WithAddress("г. Москва, ул. Ленина, 1")
-            .WithDelivery("post", new DeliveryOptions(120.0, 1500.0, ""))
-            .Build();
+        // задание 5: источник для ленивой истории заказов (берёт заказы из репозитория с декораторами)
+        OrderHistoryLoader loader = new RepositoryOrderHistoryLoader(repository);
 
-        Console.WriteLine($"Первый заказ получил номер {first.Number}, второй {second.Number}");
+        // задание 5: заместитель с кешем стоимости доставки (используется в фасаде)
+        DeliveryProvider cachedProvider = new CachingDeliveryProvider(provider, time, TimeSpan.FromMinutes(10), 100);
 
-        // Задание 2. Фабрика доставки с реестром
+        // задание 4: подсистемы и фасад
+        InMemoryStock stock = new InMemoryStock();
+        stock.Add("Клавиатура", 5);
+        stock.Add("Мышь", 2);
+        CheckoutFacade facade = new CheckoutFacade(
+            new SimpleLineValidator(),
+            new DeliveryPriceCalculator(cachedProvider),
+            stock,
+            cachedProvider,
+            new ConsoleOrderNotifier());
 
-        Console.WriteLine();
-        Console.WriteLine("=== Задание 2. Фабрика доставки ===");
+        // ================================================================
+        // Задание 1. Адаптер
+        // ================================================================
 
-        string[] methods = { "courier", "pickup", "post" };
-        DeliveryOptions options = new DeliveryOptions(250.0, 600.0, "Пункт выдачи, ул. Тверская, 7");
+        Console.WriteLine("=== Задание 1. Адаптер к чужому API службы доставки ===");
 
-        // клиентский код запрашивает объект у фабрики и работает с абстрактным типом Delivery
-        foreach (string method in methods)
-        {
-            Delivery delivery = deliveries.Create(method, options);
-            Console.WriteLine($"{method}: {delivery}");
-        }
+        Console.WriteLine($"Стоимость доставки 10 кг: {provider.Quote(address, 10.0):F2} руб.");
+        string trackingId = provider.Ship(address, 10.0);
+        Console.WriteLine($"Отправление {trackingId}, статус: {provider.GetStatus(trackingId)}");
 
-        Console.WriteLine("Попытка: запросить неизвестный способ доставки");
+        Console.WriteLine("Попытка: отправить посылку весом 100 кг (чужая служба принимает не больше 150 фунтов)");
         try
         {
-            deliveries.Create("drone", options);
-            Console.WriteLine("  Ошибка: неизвестный способ был создан!");
+            provider.Ship(address, 100.0);
+            Console.WriteLine("  Ошибка: слишком тяжёлая посылка была принята!");
+        }
+        catch (DeliveryException ex)
+        {
+            Console.WriteLine($"  Код ответа превращён в исключение: {ex.Message}");
+        }
+
+        // ================================================================
+        // Задание 2. Декораторы репозитория
+        // ================================================================
+
+        Console.WriteLine();
+        Console.WriteLine("=== Задание 2. Цепочка декораторов: журнал, кеш, повтор ===");
+
+        Order saved = new Order(numbers.Next(), customer, 1000.0);
+        repository.Save(saved);
+        repository.FindByNumber(saved.Number);
+        repository.FindByNumber(saved.Number);   // второе чтение берётся из кеша, но журнал снаружи его фиксирует
+
+        Console.WriteLine("Тот же набор декораторов в другом порядке (кеш снаружи, журнал внутри):");
+        reversed.FindByNumber(saved.Number);
+        reversed.FindByNumber(saved.Number);     // из кеша: журнал внутри эту операцию уже не видит
+
+        // ================================================================
+        // Задание 3. Компоновщик
+        // ================================================================
+
+        Console.WriteLine();
+        Console.WriteLine("=== Задание 3. Составной заказ ===");
+
+        SetPart orderTree = new SetPart("Заказ");
+        orderTree.Add(new ItemPart("Ноутбук", 1, 60000.0));
+
+        SetPart gamingSet = new SetPart("Игровой набор");
+        gamingSet.Add(new ItemPart("Мышь", 1, 2000.0));
+
+        SetPart accessories = new SetPart("Аксессуары");
+        accessories.Add(new ItemPart("Коврик", 2, 500.0));
+        accessories.Add(new ItemPart("Наушники", 1, 3000.0));
+
+        gamingSet.Add(accessories);
+        orderTree.Add(gamingSet);
+
+        Console.WriteLine(orderTree.Describe(0));
+        Console.WriteLine($"Итого: {orderTree.Total():F2} руб., товаров: {orderTree.ItemsCount()}");
+
+        Console.WriteLine("Попытка: добавить корневой набор внутрь вложенного (получился бы цикл)");
+        try
+        {
+            accessories.Add(orderTree);
+            Console.WriteLine("  Ошибка: цикл был создан!");
         }
         catch (ArgumentException ex)
         {
             Console.WriteLine($"  Отбито: {ex.Message}");
         }
-       
-        // Задание 3. Строитель заказа
+
+        // ================================================================
+        // Задание 4. Фасад
+        // ================================================================
 
         Console.WriteLine();
-        Console.WriteLine("=== Задание 3. Строитель ===");
+        Console.WriteLine("=== Задание 4. Фасад оформления заказа ===");
 
-        Order built = builder
-            .WithCustomer(customer)
-            .AddLine("Клавиатура", 2, 1500.0)
-            .AddLine("Мышь", 1, 800.0)
-            .WithAddress("г. Казань, ул. Баумана, 5")
-            .WithDelivery("pickup", new DeliveryOptions(0.0, 0.0, "Пункт выдачи, ул. Тверская, 7"))
-            .WithPromoCode("NEWYEAR")
-            .WithComment("Позвонить за час до доставки")
-            .Build();
-        Console.WriteLine(built);
-        Console.WriteLine($"Адрес: {built.Address}, промокод: {built.PromoCode}, комментарий: {built.Comment}");
+        CheckoutRequest okRequest = new CheckoutRequest(
+            customer, new LineSpec[] { new LineSpec("Клавиатура", 2, 1500.0) }, address, 3.0);
+        CheckoutResult result = facade.PlaceOrder(okRequest);
+        Console.WriteLine($"Заказ оформлен: итого {result.Total:F2} руб., отправление {result.TrackingId}");
+        Console.WriteLine($"Остаток «Клавиатура» на складе: {stock.GetAvailable("Клавиатура")}");
 
-        Console.WriteLine("Попытка: собрать заказ без позиций");
+        Console.WriteLine("Попытка: заказать 10 клавиатур при остатке 3");
+        CheckoutRequest tooMany = new CheckoutRequest(
+            customer, new LineSpec[] { new LineSpec("Клавиатура", 10, 1500.0) }, address, 3.0);
         try
         {
-            builder
-                .WithCustomer(customer)
-                .WithAddress("г. Москва, ул. Ленина, 1")
-                .WithDelivery("courier", new DeliveryOptions(250.0, 600.0, ""))
-                .Build();
-            Console.WriteLine("  Ошибка: заказ без позиций был создан!");
+            facade.PlaceOrder(tooMany);
+            Console.WriteLine("  Ошибка: заказ был оформлен!");
         }
-        catch (InvalidOperationException ex)
+        catch (OutOfStockException ex)
         {
-            Console.WriteLine($"  Отбито: {ex.Message}");
+            Console.WriteLine($"  Отказ подсистемы склада: {ex.Message}");
+            Console.WriteLine($"  Остаток «Клавиатура» не изменился: {stock.GetAvailable("Клавиатура")}");
         }
 
-        // Задание 4. Прототип: повторный заказ
+        // сценарий в обход фасада: клиент обращается к подсистемам напрямую
+        Console.WriteLine($"Напрямую, минуя фасад: остаток «Мышь» {stock.GetAvailable("Мышь")}, " +
+                          $"стоимость доставки 5 кг {cachedProvider.Quote(address, 5.0):F2} руб.");
+
+        // ================================================================
+        // Задание 5. Заместитель
+        // ================================================================
 
         Console.WriteLine();
-        Console.WriteLine("=== Задание 4. Прототип: повторный заказ ===");
+        Console.WriteLine("=== Задание 5. Заместитель: кеш стоимости доставки и ленивая история ===");
 
-        // образец копируется, меняются только номер, дата и адрес
-        Order repeat = built.CreateRepeat(numbers.Next(), time.Now(), "г. Самара, ул. Мира, 10");
-        Console.WriteLine($"Образец: {built}, адрес {built.Address}");
-        Console.WriteLine($"Копия:   {repeat}, адрес {repeat.Address}");
+        // измерение: 100 запросов стоимости по 5 разным парам «адрес - вес»
+        ShippingAddress[] addresses = new ShippingAddress[5];
+        for (int k = 0; k < addresses.Length; k++)
+            addresses[k] = new ShippingAddress("Москва", "Ленина", (k + 1).ToString());
 
-        repeat.AddLine("Коврик", 1, 300.0);
-        Console.WriteLine($"После добавления позиции в копию: сумма копии {repeat.Sum:F2}, сумма образца {built.Sum:F2}");
+        for (int i = 0; i < 100; i++)
+            direct.Quote(addresses[i % 5], 10.0);
 
-        // Задание 5. Пул маршрутных листов и измерения
+        for (int i = 0; i < 100; i++)
+            withCache.Quote(addresses[i % 5], 10.0);
 
-        Console.WriteLine();
-        Console.WriteLine("=== Задание 5. Пул объектов: время построения 1000 маршрутов ===");
+        Console.WriteLine("100 запросов стоимости по 5 разным парам «адрес - вес»:");
+        Console.WriteLine($"  без кеша обращений к чужой службе: {plainService.QuoteCalls}");
+        Console.WriteLine($"  с кешем обращений к чужой службе:  {countedService.QuoteCalls}");
 
-        const int routes = 1000;
-        const int stopsPerRoute = 10;
-        const int runs = 5;
-
-        
-        double warm;
-        RouteBenchmark.MeasureWithoutPool(routes, stopsPerRoute, out warm);
-        RouteBenchmark.MeasureWithPool(routePool, routes, stopsPerRoute, out warm);
-
-        double withoutTotalMs = 0;
-        double withTotalMs = 0;
-
-        for (int run = 1; run <= runs; run++)
-        {
-            double checksumWithout;
-            double checksumWith;
-            TimeSpan timeWithoutPool = RouteBenchmark.MeasureWithoutPool(routes, stopsPerRoute, out checksumWithout);
-            TimeSpan timeWithPool = RouteBenchmark.MeasureWithPool(routePool, routes, stopsPerRoute, out checksumWith);
-
-            withoutTotalMs += timeWithoutPool.TotalMilliseconds;
-            withTotalMs += timeWithPool.TotalMilliseconds;
-            Console.WriteLine($"Запуск {run}: без пула {timeWithoutPool.TotalMilliseconds:F2} мс, с пулом {timeWithPool.TotalMilliseconds:F2} мс");
-        }
-
-        double withoutAvg = withoutTotalMs / runs;
-        double withAvg = withTotalMs / runs;
-        Console.WriteLine($"Среднее: без пула {withoutAvg:F2} мс, с пулом {withAvg:F2} мс, разница {withoutAvg - withAvg:F2} мс");
-       
+        // ленивая загрузка: строка «GetAll» в журнале появится только при первом обращении к истории
+        OrderHistory history = new LazyOrderHistory(customer, loader);
+        Console.WriteLine("История заказов клиента создана, но ещё не загружена (в журнале нет GetAll).");
+        Console.WriteLine($"Первое обращение, заказов в истории: {history.GetOrders().Count}");
+        Console.WriteLine($"Второе обращение, заказов в истории: {history.GetOrders().Count} (загрузки нет)");
     }
 }

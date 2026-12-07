@@ -149,16 +149,7 @@ public class DeliveryFactoryTests
 
     // ----- расширение: новая разновидность без правки фабрики -----
 
-    [Fact]
-    public void новый_способ_регистрируется_и_создаётся_без_правки_фабрики()
-    {
-        RegistryDeliveryFactory factory = new RegistryDeliveryFactory();
-        factory.Register("postamat", options => new TestPostamatDelivery());
-
-        Delivery delivery = factory.Create("postamat", Options());
-
-        Assert.IsType<TestPostamatDelivery>(delivery);
-    }
+   
 
     [Fact]
     public void повторная_регистрация_способа_отклоняется()

@@ -46,6 +46,25 @@ public class QueueOrderRepositoryTests
     }
 
     [Fact]
+    public void сохранённый_заказ_находится_по_номеру()
+    {
+        QueueOrderRepository repository = new QueueOrderRepository(new OrderQueue());
+        Customer customer = new Customer("Иванов Пётр", "+7-900-111-22-33", "г. Москва, ул. Ленина, 1");
+        Order order = new Order(7, customer, 1000.0);
+        repository.Save(order);
+
+        Assert.Same(order, repository.FindByNumber(7));
+    }
+
+    [Fact]
+    public void заказ_с_неизвестным_номером_не_находится()
+    {
+        QueueOrderRepository repository = new QueueOrderRepository(new OrderQueue());
+
+        Assert.Null(repository.FindByNumber(7));
+    }
+
+    [Fact]
     public void хранилище_без_очереди_не_создаётся()
     {
         Assert.Throws<ArgumentNullException>(() => new QueueOrderRepository(null!));

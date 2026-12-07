@@ -10,6 +10,16 @@ public sealed class InMemoryOrderRepository : OrderRepository
         orders.Add(order);
     }
 
+    public Order? FindByNumber(int number)
+    {
+        foreach (Order order in orders)
+        {
+            if (order.Number == number)
+                return order;
+        }
+        return null;
+    }
+
     public Order[] GetAll()
     {
         return orders.ToArray();
